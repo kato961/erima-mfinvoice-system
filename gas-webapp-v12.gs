@@ -300,7 +300,10 @@ function createMfBilling(departmentId, record, customer) {
     memo:          (record['案件番号'] || '').slice(0, 450),
     items:         items
   };
-  return callMfApi('POST', MF_API_BASE + '/invoice_template_billings', payload);
+  const invoice = callMfApi('POST', MF_API_BASE + '/invoice_template_billings', payload);
+  // APIレスポンスにdue_dateが含まれない場合に備えて、こちらで計算した値を必ず保持しておく
+  if (invoice && !invoice.due_date) invoice.due_date = dueDate;
+  return invoice;
 }
 
 function buildInvoiceItems(record) {
@@ -437,13 +440,16 @@ function extractPrefecture(address) {
 // -------------------------------------------------------
 function updateKintoneRecord(recordId, invoice) {
   const url     = 'https://' + KINTONE_DOMAIN + '/k/v1/record.json';
+  const dueDate = invoice.due_date || '';
+  const record  = {
+    mf_billing_id:  {value: invoice.id || ''},
+    mf_billing_url: {value: invoice.pdf_url || ''}
+  };
+  if (dueDate) record['支払期日'] = {value: dueDate};
   const payload = {
     app: parseInt(KINTONE_APP_ID),
     id:  parseInt(recordId),
-    record: {
-      mf_billing_id:  {value: invoice.id || ''},
-      mf_billing_url: {value: invoice.pdf_url || ''}
-    }
+    record: record
   };
   const options = {
     method:          'PUT',
@@ -453,7 +459,39 @@ function updateKintoneRecord(recordId, invoice) {
     muteHttpExceptions: true
   };
   const res = UrlFetchApp.fetch(url, options);
+  if (dueDate) {
+    try { syncDueDateToNyukinKanri(recordId, dueDate); } catch (e) { console.error('syncDueDateToNyukinKanri failed:', e); }
+  }
   return JSON.parse(res.getContentText());
+}
+
+// -------------------------------------------------------
+// 入金管理アプリ(231)へ支払期日(入金期限)を反映
+// 「案件管理レコード番号」(数値)フィールドで案件管理(180)のレコードと紐づく
+// 入金管理レコードを検索し、見つかった全件の「入金期限」を更新する。
+// -------------------------------------------------------
+function syncDueDateToNyukinKanri(projectRecordId, dueDate) {
+  const NYUKIN_KANRI_APP_ID = 231;
+  const records = fetchKintoneRecordsByQuery(
+    NYUKIN_KANRI_APP_ID,
+    '数値 = ' + parseInt(projectRecordId, 10)
+  );
+  records.forEach(function (rec) {
+    const url     = 'https://' + KINTONE_DOMAIN + '/k/v1/record.json';
+    const payload = {
+      app:    NYUKIN_KANRI_APP_ID,
+      id:     parseInt(rec['レコード番号'].value, 10),
+      record: {'入金期限': {value: dueDate}}
+    };
+    UrlFetchApp.fetch(url, {
+      method:             'PUT',
+      contentType:        'application/json',
+      headers:            {'X-Cybozu-API-Token': getKintoneApiToken()},
+      payload:            JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+  });
+  return records.length;
 }
 
 // -------------------------------------------------------
