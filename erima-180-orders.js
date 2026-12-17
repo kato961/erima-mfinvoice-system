@@ -3724,41 +3724,6 @@ function renderDetail(box, r, a, root) {
     var msg = el('span', { class: 'eo-red', style: 'font-size:13px' });
     var urlIn = el('input', { type: 'text', placeholder: 'MF請求書の「共有リンク」URLを貼り付け', style: 'width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid #999;border-radius:6px;font-size:13px;margin-top:4px' });
     urlIn.value = gv('mf_billing_share_url');
-    // 2026-12-17 期間・金額などが変わった案件向け：発行済みの請求書を、最新の案件内容で作り直す（再発行）
-    var reissueBtn = el('button', { class: 'eo-btn', style: 'align-self:flex-start', text: '🔁 案件の最新内容で請求書を作り直す（再発行）' });
-    reissueBtn.addEventListener('click', async function () {
-      if (!window.confirm('案件の最新内容（期間・金額など）でMF請求書を作り直します。\n既存の発行URL・共有リンク・送付済み状態はリセットされ、新しい請求書に置き換わります（元の請求書はMF上にそのまま残ります）。\n\nよろしいですか？')) return;
-      reissueBtn.disabled = true; reissueBtn.textContent = '再発行中…';
-      try {
-        var rec2 = (await api('/k/v1/record', 'GET', { app: CASE_APP, id: r.$id.value })).record;
-        var b2 = buildBill(rec2);
-        if (!b2.items.length) throw new Error('案件明細がありません');
-        var quote2 = await findMfQuote(b2.projectNumber);
-        var total2 = b2.items.reduce(function (s, i) { return s + i.quantity * i.price; }, 0);
-        if (!window.confirm(['この内容で再発行します。よろしいですか？', '', '取引先：' + b2.partnerName, '件名：' + b2.title,
-          '請求日：' + b2.billingDate + '　支払期限：' + b2.dueDate + '（' + (b2.paymentMethod || '支払方法未設定') + '）',
-          '金額（税別）：' + yen(total2) + '　明細 ' + b2.items.length + '行', '作り方：' + (quote2 ? 'MF見積書から変換' : '案件明細から作成')].join('\n'))) {
-          reissueBtn.disabled = false; reissueBtn.textContent = '🔁 案件の最新内容で請求書を作り直す（再発行）';
-          return;
-        }
-        var res2 = quote2 ? await billGas('mfConvertToBilling', { quoteId: quote2.quoteId, quoteRecordId: quote2.recordId, projectRecordId: b2.projectRecordId })
-          : await billGas('mfCreateBillingFromProject', { billing: b2 });
-        var bid2 = res2.billingId || '';
-        await api('/k/v1/record', 'PUT', { app: CASE_APP, id: b2.projectRecordId, record: {
-          mf_billing_id: { value: bid2 },
-          mf_billing_url: { value: res2.url || (bid2 ? BILL.BASE + bid2 : '') },
-          mf_billing_share_url: { value: res2.shareUrl || '' },
-          請求書メール送信日時: { value: '' }
-        } });
-        toast('最新の内容でMF請求書を再発行しました。新しい共有リンクを貼り付けてから、件名に「再送」を付けて送ってください');
-        close();
-        openInvoiceMail(r, root, closeParent, true);
-      } catch (e) {
-        reissueBtn.disabled = false; reissueBtn.textContent = '🔁 案件の最新内容で請求書を作り直す（再発行）';
-        var m2 = (e && e.message) || String(e);
-        msg.textContent = '再発行できませんでした：' + m2;
-      }
-    });
     // CC候補のチェックボックス（既定ですべてチェック）
     var ccRows = ccCands.map(function (c) {
       var cb = el('input', { type: 'checkbox' }); cb.checked = true;
@@ -3826,10 +3791,6 @@ function renderDetail(box, r, a, root) {
         el('button', { class: 'eo-mm-x', title: '閉じる', text: '×', onclick: close })
       ]),
       el('div', { style: 'padding:14px 16px;display:flex;flex-direction:column;gap:12px;background:#fff' }, [
-        el('div', { style: 'border-bottom:1px solid #eee;padding-bottom:10px' }, [
-          reissueBtn,
-          el('div', { class: 'eo-note', style: 'font-size:12px;margin-top:4px', text: '期間や金額など案件の内容が変わった場合は、ここから最新の内容で請求書を作り直せます' })
-        ]),
         el('div', null, [el('b', { style: 'font-size:13px', text: '請求書URL（MFの共有リンク）' }), urlIn]),
         el('div', null, [el('b', { style: 'font-size:13px', text: '宛先（TO）' }), el('div', { style: 'font-size:13px;padding:2px 0', text: toAddr + (toName ? '（' + toName + '）' : '') + (toFrom === '顧客マスタ' ? '　※顧客マスタから取得' : '') })]),
         el('div', null, ccBlock),
